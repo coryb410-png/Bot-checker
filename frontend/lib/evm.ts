@@ -18,7 +18,7 @@ function need(): Provider {
 
 // Wallet errors arrive as objects with a code; 4001 means the person said no
 export function walletError(e: any): string {
-  if (e?.code === 4001 || /user (rejected|denied)/i.test(e?.message ?? "")) return "You cancelled it in your wallet. Nothing was listed.";
+  if (e?.code === 4001 || /user (rejected|denied)/i.test(e?.message ?? "")) return "You declined it in your wallet. Nothing changed.";
   return e?.message || "The wallet reported an error.";
 }
 
@@ -79,12 +79,12 @@ export async function waitForTx(hash: string, timeoutMs = 300_000): Promise<void
   while (Date.now() < end) {
     const r = await p.request({ method: "eth_getTransactionReceipt", params: [hash] }).catch(() => null);
     if (r) {
-      if (r.status === "0x0") throw new Error("The approval transaction failed on-chain.");
+      if (r.status === "0x0") throw new Error("The transaction failed on-chain.");
       return;
     }
     await new Promise((res) => setTimeout(res, 3000));
   }
-  throw new Error("The approval is taking a long time to confirm. Try again once it shows as confirmed in your wallet.");
+  throw new Error("It is taking a long time to confirm. Check your wallet; once it shows as confirmed, tap Check again.");
 }
 
 export async function seaportCounter(seaport: string, owner: string): Promise<bigint> {
@@ -185,4 +185,34 @@ export function buildListing(o: {
 
 export async function signTyped(owner: string, typed: unknown): Promise<string> {
   return need().request({ method: "eth_signTypedData_v4", params: [owner, JSON.stringify(typed)] });
+}
+
+// --- Cancelling a Seaport listing (on-chain, so it can never be filled) ---
+export const CHAIN_IDS: Record<string, number> = {
+  ethereum: 1, base: 8453, arbitrum: 42161, optimism: 10, polygon: 137, robinhood: 4663,
+};
+
+export interface SeaportParams {
+  offerer: string; zone: string; orderType: number | string; startTime: string | number; endTime: string | number;
+  zoneHash: string; salt: string | number; conduitKey: string; counter: string | number;
+  offer: { itemType: number | string; token: string; identifierOrCriteria: string | number; startAmount: string | number; endAmount: string | number }[];
+  consideration: { itemType: number | string; token: string; identifierOrCriteria: string | number; startAmount: string | number; endAmount: string | number; recipient: string }[];
+}
+
+// cancel(OrderComponents[]) with one order, ABI-encoded by hand
+export function encodeCancel(p: SeaportParams): string {
+  const offer = p.offer.map((o) => uint(o.itemType) + addr(o.token) + uint(o.identifierOrCriteria) + uint(o.startAmount) + uint(o.endAmount)).join("");
+  const cons = p.consideration.map((c) => uint(c.itemType) + addr(c.token) + uint(c.identifierOrCriteria) + uint(c.startAmount) + uint(c.endAmount) + addr(c.recipient)).join("");
+  const head = 11 * 32;
+  const offerAt = head;
+  const consAt = offerAt + 32 + p.offer.length * 5 * 32;
+  const tuple = addr(p.offerer) + addr(p.zone) + uint(offerAt) + uint(consAt) + uint(p.orderType) + uint(p.startTime)
+    + uint(p.endTime) + word(p.zoneHash) + uint(p.salt) + word(p.conduitKey) + uint(p.counter)
+    + uint(p.offer.length) + offer + uint(p.consideration.length) + cons;
+  // arg 0: offset to array; array: length 1, offset to the tuple (from after the length), the tuple
+  return "0xfd9f1e10" + uint(32) + uint(1) + uint(32) + tuple;
+}
+
+export async function cancelListing(owner: string, seaport: string, p: SeaportParams): Promise<string> {
+  return need().request({ method: "eth_sendTransaction", params: [{ from: owner, to: seaport, data: encodeCancel(p) }] });
 }

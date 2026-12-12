@@ -106,6 +106,7 @@ export interface Listing {
   collection: string; collection_name?: string | null; price: string | null; currency: string; price_usd: string | null;
   floor: { amount: string; currency: string; usd: string | null; source?: string; url?: string | null } | null;
   paid_usd: string | null; vs_floor_pct: number | null; quantity: number; expires_at: string | null; url: string;
+  cancel?: { kind: "seaport"; seaport: string; order_hash: string | null; parameters: import("./evm").SeaportParams } | null;
 }
 export interface Listings {
   listings: Listing[]; count: number; total_usd: string; checked_at: string | null;

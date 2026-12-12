@@ -109,6 +109,9 @@ async def opensea_listings(http: Http, owner: str) -> list[dict]:
                 "quantity": l.get("remaining_quantity") or 1,
                 "expires_at": _iso(params_.get("endTime")),
                 "url": f"https://opensea.io/item/{l.get('chain')}/{contract}/{tid}",
+                # What the seller's wallet needs to cancel it on-chain (Seaport cancel)
+                "cancel": {"kind": "seaport", "seaport": l.get("protocol_address"), "order_hash": l.get("order_hash"),
+                           "parameters": params_} if params_.get("counter") is not None and l.get("protocol_address") else None,
             })
         nxt = res.get("next")
         if not nxt:
@@ -549,6 +552,7 @@ async def listings_for(p, holdings: list[dict], wallet: str | None, refresh: boo
             "floor": floor, "paid_usd": f"{paid:.2f}" if paid is not None else None,
             "vs_floor_pct": float(round((price_usd / floor_usd - 1) * 100, 1)) if price_usd and floor_usd else None,
             "quantity": r["quantity"], "expires_at": r["expires_at"], "url": r["url"],
+            "cancel": r.get("cancel"),
         })
     out.sort(key=lambda x: Decimal(x["price_usd"]) if x["price_usd"] else Decimal(-1), reverse=True)
     total = sum((Decimal(x["price_usd"]) for x in out if x["price_usd"]), Decimal(0))

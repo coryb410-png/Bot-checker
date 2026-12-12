@@ -328,3 +328,15 @@ td.r, th.r { text-align: right; font-family: var(--mono); font-variant-numeric: 
 .sell-review > div { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; justify-content: space-between; }
 .sell-review strong { color: var(--ink); }
 .sell-status { color: var(--accent); }
+
+/* Cancel a listing */
+.listing-card { display: grid; grid-template-rows: 1fr auto; gap: 6px; min-width: 0; }
+.listing-card > .listing { height: 100%; }
+.li-cancel-box { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+.li-cancel { justify-self: start; font: 600 12px var(--body); padding: 5px 10px; border-radius: 999px; border: 1.5px solid var(--line);
+  background: var(--sunk); color: var(--muted); cursor: pointer; text-decoration: none; }
+.li-cancel:hover { border-color: var(--loss); color: var(--ink); }
+.li-cancel.danger { border-color: var(--loss); color: var(--loss); }
+.li-cancel.done { color: var(--gain); border-color: var(--gain); cursor: default; }
+.li-cancel-box .warn { color: var(--warn); }
+.li-cancel-box .sell-status { color: var(--accent); }

@@ -219,7 +219,7 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
                   <span><strong>{r.place}</strong>{r.url && <> · <a href={r.url} target="_blank" rel="noreferrer">View</a></>}</span></li>
               ))}
             </ul>
-            <p className="muted small">To cancel, use the marketplace for now. A Cancel button in the Listings tab is coming.</p>
+            <p className="muted small">To take it down later, use Cancel listing in the Listings tab.</p>
             <button type="button" className="btn" onClick={onClose}>Done</button>
           </>
         )}

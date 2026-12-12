@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { CHAIN_LABEL, type Chain } from "@/lib/address";
-import { money, type Listings } from "@/lib/api";
+import { money, type Listing, type Listings } from "@/lib/api";
+import * as evm from "@/lib/evm";
 import NftThumb from "./NftThumb";
 
 // NFTs this portfolio (or the selected wallet) has listed for sale, across
@@ -26,9 +28,67 @@ function expires(iso: string | null) {
   return `Ends ${new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
 }
 
+// Cancel button under one listing. OpenSea (Seaport) listings are cancelled
+// on-chain from the seller's own wallet, so nobody can buy them afterwards;
+// other marketplaces open their own page to cancel there.
+function CancelListing({ l, onDone }: { l: Listing; onDone: (key: string) => void }) {
+  const [stage, setStage] = useState<"idle" | "confirm" | "working" | "done">("idle");
+  const [msg, setMsg] = useState<string | null>(null);
+  const id = `${l.marketplace}:${l.key}:${l.url}`;
+  const c = l.cancel;
+  const chainId = evm.CHAIN_IDS[l.chain];
+
+  if (!c || !chainId) {
+    return <a className="li-cancel" href={l.url} target="_blank" rel="noreferrer noopener">Cancel on {l.marketplace} ↗</a>;
+  }
+  if (stage === "done") return <span className="li-cancel done">Cancelled</span>;
+
+  async function run() {
+    if (!c) return;
+    setStage("working"); setMsg("Connecting your wallet…");
+    try {
+      const me = await evm.connect();
+      if (me !== c.parameters.offerer.toLowerCase()) {
+        throw new Error(`Connect the wallet that made this listing (${c.parameters.offerer.slice(0, 6)}…${c.parameters.offerer.slice(-4)}).`);
+      }
+      setMsg("Switching network…");
+      await evm.switchChain(chainId);
+      setMsg("Confirm the cancel in your wallet (small network fee)…");
+      const tx = await evm.cancelListing(me, c.seaport, c.parameters);
+      setMsg("Waiting for it to confirm…");
+      await evm.waitForTx(tx);
+      setStage("done"); setMsg(null);
+      onDone(id);
+    } catch (e) {
+      setMsg(evm.walletError(e)); setStage("confirm");
+    }
+  }
+
+  return (
+    <div className="li-cancel-box">
+      {stage === "idle" && <button type="button" className="li-cancel" onClick={() => setStage("confirm")}>Cancel listing</button>}
+      {stage === "confirm" && (
+        <>
+          <span>Cancel this {l.marketplace} listing? It costs a small network fee, and once confirmed nobody can buy it at this price.</span>
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="li-cancel" onClick={() => { setStage("idle"); setMsg(null); }}>Keep it</button>
+            <button type="button" className="li-cancel danger" onClick={run}>Yes, cancel</button>
+          </div>
+        </>
+      )}
+      {msg && <span className={stage === "working" ? "sell-status" : "warn"} aria-live="polite">{msg}</span>}
+    </div>
+  );
+}
+
 export default function ListingsPanel({ data, loading, error, onRefresh, scanning = false }:
   { data: Listings | null; loading: boolean; error: string | null; onRefresh: () => void; scanning?: boolean }) {
+  const [gone, setGone] = useState<Set<string>>(new Set());
   const markets = data ? [...new Set(data.listings.map((l) => l.marketplace))] : [];
+  const cancelled = (id: string) => {
+    setGone((g) => new Set(g).add(id));
+    setTimeout(onRefresh, 20_000);   // marketplaces take a few seconds to notice
+  };
   return (
     <section className="panel" style={{ display: "grid", gap: 14 }}>
       <div className="row" style={{ justifyContent: "space-between", gap: 10 }}>
@@ -57,8 +117,9 @@ export default function ListingsPanel({ data, loading, error, onRefresh, scannin
 
       {data && data.count > 0 && (
         <div className="listings">
-          {data.listings.map((l) => (
-            <a key={`${l.marketplace}:${l.key}:${l.url}`} href={l.url} target="_blank" rel="noreferrer noopener" className="listing">
+          {data.listings.filter((l) => !gone.has(`${l.marketplace}:${l.key}:${l.url}`)).map((l) => (
+            <div key={`${l.marketplace}:${l.key}:${l.url}`} className="listing-card">
+            <a href={l.url} target="_blank" rel="noreferrer noopener" className="listing">
               <NftThumb src={l.image} name={l.name} size="fill" link={false} />
               <div className="li-body">
                 <div className="li-name" title={l.name}>{l.name}</div>
@@ -81,6 +142,8 @@ export default function ListingsPanel({ data, loading, error, onRefresh, scannin
                 </div>
               </div>
             </a>
+            <CancelListing l={l} onDone={cancelled} />
+            </div>
           ))}
         </div>
       )}
