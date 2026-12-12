@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { CHAIN_LABEL, type Chain } from "@/lib/address";
-import { money, type Holding, type Listing, type Listings } from "@/lib/api";
+import { api, money, type Holding, type Listing, type Listings, type XamanPayload, type XamanStatus } from "@/lib/api";
+import XamanSign from "./XamanSign";
 import ListForSale from "./ListForSale";
 import * as evm from "@/lib/evm";
 import NftThumb from "./NftThumb";
@@ -35,17 +36,32 @@ function expires(iso: string | null) {
 function CancelListing({ l, onDone }: { l: Listing; onDone: (key: string) => void }) {
   const [stage, setStage] = useState<"idle" | "confirm" | "working" | "done">("idle");
   const [msg, setMsg] = useState<string | null>(null);
+  const [xaman, setXaman] = useState<XamanPayload | null>(null);
   const id = `${l.marketplace}:${l.key}:${l.url}`;
   const c = l.cancel;
   const chainId = evm.CHAIN_IDS[l.chain];
 
-  if (!c || !chainId) {
+  if (!c || (c.kind === "seaport" && !chainId)) {
     return <a className="li-cancel" href={l.url} target="_blank" rel="noreferrer noopener">Cancel on {l.marketplace} ↗</a>;
   }
   if (stage === "done") return <span className="li-cancel done">Cancelled</span>;
 
+  async function runXaman() {
+    if (!c || c.kind !== "xaman") return;
+    setStage("working"); setMsg("Asking Xaman for a sign request…");
+    try { setXaman(await api.xamanCancel(c.offer, l.owner)); setMsg(null); }
+    catch (e) { setMsg((e as Error).message); setStage("confirm"); }
+  }
+  function xamanDone(r: XamanStatus | Error) {
+    setXaman(null);
+    if (r instanceof Error) { setMsg(r.message); setStage("confirm"); return; }
+    if (!r.signed) { setMsg(r.expired ? "The Xaman request expired. Try again." : "You declined it in Xaman. Nothing changed."); setStage("confirm"); return; }
+    if (r.result && r.result !== "tesSUCCESS") { setMsg(`The XRP Ledger refused it (${r.result}).`); setStage("confirm"); return; }
+    setStage("done"); setMsg(null); onDone(id);
+  }
+
   async function run() {
-    if (!c) return;
+    if (!c || c.kind !== "seaport") return;
     setStage("working"); setMsg("Connecting your wallet…");
     try {
       const me = await evm.connect();
@@ -70,13 +86,14 @@ function CancelListing({ l, onDone }: { l: Listing; onDone: (key: string) => voi
       {stage === "idle" && <button type="button" className="li-cancel" onClick={() => setStage("confirm")}>Cancel listing</button>}
       {stage === "confirm" && (
         <>
-          <span>Cancel this {l.marketplace} listing? It costs a small network fee, and once confirmed nobody can buy it at this price.</span>
+          <span>Cancel this {l.marketplace} listing? It costs a small network fee{c.kind === "xaman" ? " and you sign it in Xaman" : ""}, and once confirmed nobody can buy it at this price.</span>
           <div className="row" style={{ gap: 6 }}>
             <button type="button" className="li-cancel" onClick={() => { setStage("idle"); setMsg(null); }}>Keep it</button>
-            <button type="button" className="li-cancel danger" onClick={run}>Yes, cancel</button>
+            <button type="button" className="li-cancel danger" onClick={c.kind === "xaman" ? runXaman : run}>Yes, cancel</button>
           </div>
         </>
       )}
+      {xaman && <XamanSign payload={xaman} onResult={xamanDone} />}
       {msg && <span className={stage === "working" ? "sell-status" : "warn"} aria-live="polite">{msg}</span>}
     </div>
   );

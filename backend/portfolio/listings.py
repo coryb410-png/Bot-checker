@@ -276,6 +276,7 @@ async def xrpl_listings(http: Http, owner: str) -> list[dict]:
                 "price": price, "currency": cur, "quantity": 1,
                 "expires_at": _iso(int(exp) + RIPPLE_EPOCH) if exp else None,
                 "url": f"https://xrpscan.com/nft/{nid}",
+                "cancel": {"kind": "xaman", "offer": o["index"]} if o.get("index") else None,
             })
         marker = r.get("marker")
         if not marker:

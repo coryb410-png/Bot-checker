@@ -7,7 +7,8 @@
 import { useEffect, useMemo, useState } from "react";
 import NftThumb from "@/components/NftThumb";
 import { CHAIN_LABEL, Chain } from "@/lib/address";
-import { api, Holding, money, SellOptions, SellPlace } from "@/lib/api";
+import { api, Holding, money, SellOptions, SellPlace, XamanPayload, XamanStatus } from "@/lib/api";
+import XamanSign from "@/components/XamanSign";
 import * as evm from "@/lib/evm";
 
 const EVM_CHAINS = new Set(["ethereum", "base", "arbitrum", "optimism", "polygon", "robinhood"]);
@@ -21,6 +22,8 @@ type Step = "form" | "review" | "working" | "done";
 export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; onClose: () => void; onListed?: () => void }) {
   const [, , contract = "", tokenId = ""] = nft.key.split(":");
   const isEvm = EVM_CHAINS.has(nft.chain);
+  const isXrp = nft.chain === "xrp";
+  const [xaman, setXaman] = useState<XamanPayload | null>(null);
   const [opts, setOpts] = useState<SellOptions | null>(null);
   const [prep, setPrep] = useState<evm.Prepared | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -48,8 +51,8 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
   const places: SellPlace[] = routes ? routes.find((r) => r.id === route)?.places ?? [] : net?.places ?? [];
   const direct = places.filter((p) => p.mode === "direct");
   const links = places.filter((p) => p.mode === "link");
-  const symbol = prep?.payment_symbol ?? nft.floor?.currency ?? "";
-  const decimals = prep?.payment_decimals ?? 18;
+  const symbol = isXrp ? "XRP" : prep?.payment_symbol ?? nft.floor?.currency ?? "";
+  const decimals = isXrp ? 6 : prep?.payment_decimals ?? 18;
 
   let units: bigint | null = null;
   let priceErr: string | null = null;
@@ -57,7 +60,8 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
     try { units = evm.toUnits(price, decimals); if (units <= 0n) priceErr = "Enter a price above zero."; }
     catch (e) { priceErr = (e as Error).message; }
   }
-  const split = useMemo(() => (prep && units && units > 0n ? evm.splitPrice(units, prep.fees) : null), [prep, units]);
+  const split = useMemo(() => (prep && units && units > 0n ? evm.splitPrice(units, prep.fees)
+    : isXrp && units && units > 0n ? { seller: units, parts: [] } : null), [prep, units, isXrp]);
   // USD estimate from the collection floor, when it's priced in the same coin
   const perCoin = nft.floor?.usd && Number(nft.floor.amount) > 0 && symbol.replace(/^W/, "") === nft.floor.currency.replace(/^W/, "")
     ? Number(nft.floor.usd) / Number(nft.floor.amount) : null;
@@ -66,7 +70,31 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
   const priceNum = Number(price) || 0;
   const lowVsFloor = floorAmt && priceNum > 0 && priceNum < floorAmt * 0.5;
 
+  async function listXrp() {
+    setStep("working"); setErr(null); setStatus("Asking Xaman for a sign request…");
+    try {
+      setXaman(await api.xamanList(contract, price.trim(), days));
+    } catch (e) {
+      setErr((e as Error).message); setStep("review");
+    }
+  }
+  function xamanDone(r: XamanStatus | Error) {
+    setXaman(null);
+    if (r instanceof Error) { setErr(r.message); setStep("review"); return; }
+    if (!r.signed) { setErr(r.expired ? "The Xaman request expired. Try again." : "You declined it in Xaman. Nothing was listed."); setStep("review"); return; }
+    if (r.result && r.result !== "tesSUCCESS") {
+      setErr(r.result === "tecNO_PERMISSION" || r.result === "tecNO_ENTRY"
+        ? "The XRP Ledger refused it: the Xaman account you signed with doesn't hold this NFT."
+        : `The XRP Ledger refused it (${r.result}).`);
+      setStep("review"); return;
+    }
+    setResult([{ place: "XRP Ledger (every XRP marketplace)", url: `https://xrpscan.com/nft/${contract}` }]);
+    setStep("done");
+    onListed?.();
+  }
+
   async function listNow() {
+    if (isXrp) return listXrp();
     if (!prep || !units) return;
     setStep("working"); setErr(null);
     try {
@@ -146,7 +174,7 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
               ))}
             </ul>
 
-            {direct.length > 0 && isEvm && (
+            {direct.length > 0 && (isEvm || isXrp) && (
               <>
                 <label className="sell-field">
                   <span>Price</span>
@@ -164,6 +192,9 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
                     {DURATIONS.map((d) => <option key={d.d} value={d.d}>{d.l}</option>)}
                   </select>
                 </label>
+                {split && isXrp && (
+                  <p className="muted small">The XRP Ledger takes the collection&apos;s royalty, if it has one, when it sells.</p>
+                )}
                 {split && prep && (
                   <p className="muted small">
                     You receive <strong className="num" style={{ color: "var(--ink)" }}>{evm.fromUnits(split.seller, decimals)} {symbol}</strong>
@@ -171,7 +202,7 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
                   </p>
                 )}
                 {lowVsFloor && <p className="warn small">That&apos;s less than half the floor price. Double-check the number.</p>}
-                <button type="button" className="btn primary" disabled={!prep || !units || !!priceErr} onClick={() => setStep("review")}>Review listing</button>
+                <button type="button" className="btn primary" disabled={(!prep && !isXrp) || !units || !!priceErr} onClick={() => setStep("review")}>Review listing</button>
               </>
             )}
             {direct.length === 0 && links.length > 0 && (
@@ -185,11 +216,11 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
           </>
         )}
 
-        {(step === "review" || step === "working") && prep && units && split && (
+        {(step === "review" || step === "working") && (prep || isXrp) && units && split && (
           <>
             <div className="sell-review">
               <div><span className="muted">Price</span><strong className="num">{price} {symbol}</strong>{usdOf(priceNum) && <span className="muted">≈ {usdOf(priceNum)}</span>}</div>
-              <div><span className="muted">You receive</span><strong className="num">{evm.fromUnits(split.seller, decimals)} {symbol}</strong></div>
+              {!isXrp && <div><span className="muted">You receive</span><strong className="num">{evm.fromUnits(split.seller, decimals)} {symbol}</strong></div>}
               <div><span className="muted">Goes to</span><strong>{direct.map((p) => p.name).join(", ")}</strong></div>
               <div><span className="muted">Ends</span><strong>{new Date(Date.now() + days * 86400000).toLocaleDateString()}</strong></div>
             </div>
@@ -199,12 +230,14 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
             </p>
             {lowVsFloor && <p className="warn small">This is less than half the floor price.</p>}
             {err && <p className="warn">{err}</p>}
-            {step === "working"
+            {step === "working" && xaman
+              ? <XamanSign payload={xaman} onResult={xamanDone} />
+              : step === "working"
               ? <p className="sell-status" aria-live="polite">{status}</p>
               : (
                 <div className="row" style={{ gap: 8 }}>
                   <button type="button" className="btn" onClick={() => { setErr(null); setStep("form"); }}>Back</button>
-                  <button type="button" className="btn primary" onClick={listNow}>Approve in wallet</button>
+                  <button type="button" className="btn primary" onClick={listNow}>{isXrp ? "Sign in Xaman" : "Approve in wallet"}</button>
                 </div>
               )}
           </>
@@ -212,7 +245,7 @@ export default function ListForSale({ nft, onClose, onListed }: { nft: Holding; 
 
         {step === "done" && (
           <>
-            <p>It&apos;s live. Sites that pull in OpenSea listings will pick it up shortly.</p>
+            <p>{isXrp ? "It's live on the XRP Ledger, so every XRP marketplace can show it." : "It's live. Sites that pull in OpenSea listings will pick it up shortly."}</p>
             <ul className="sell-places">
               {result.map((r) => (
                 <li key={r.place} className="direct"><span className="mark" aria-hidden>✓</span>

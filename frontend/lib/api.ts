@@ -106,7 +106,8 @@ export interface Listing {
   collection: string; collection_name?: string | null; price: string | null; currency: string; price_usd: string | null;
   floor: { amount: string; currency: string; usd: string | null; source?: string; url?: string | null } | null;
   paid_usd: string | null; vs_floor_pct: number | null; quantity: number; expires_at: string | null; url: string;
-  cancel?: { kind: "seaport"; seaport: string; order_hash: string | null; parameters: import("./evm").SeaportParams } | null;
+  cancel?: { kind: "seaport"; seaport: string; order_hash: string | null; parameters: import("./evm").SeaportParams }
+    | { kind: "xaman"; offer: string } | null;
 }
 export interface Listings {
   listings: Listing[]; count: number; total_usd: string; checked_at: string | null;
@@ -158,6 +159,11 @@ export const api = {
   setCost: (id: string, tx_hash: string, total_cost_usd: number) =>
     call(`/api/wallets/${id}/cost-basis`, { method: "PUT", body: JSON.stringify({ tx_hash, total_cost_usd }) }),
   sellOptions: () => call<SellOptions>("/api/sell/options"),
+  xamanList: (nft_id: string, price_xrp: string, days: number, account?: string) =>
+    call<XamanPayload>("/api/sell/xaman/list", { method: "POST", body: JSON.stringify({ nft_id, price_xrp, days, account }) }),
+  xamanCancel: (offer: string, account?: string) =>
+    call<XamanPayload>("/api/sell/xaman/cancel", { method: "POST", body: JSON.stringify({ offer, account }) }),
+  xamanStatus: (uuid: string) => call<XamanStatus>(`/api/sell/xaman/${encodeURIComponent(uuid)}`),
   sellPrepare: (chain: string, contract: string, token_id: string) =>
     call<import("./evm").Prepared>(`/api/sell/opensea/prepare?${new URLSearchParams({ chain, contract, token_id })}`),
   sellSubmit: (chain: string, parameters: unknown, signature: string) =>
@@ -165,6 +171,11 @@ export const api = {
       { method: "POST", body: JSON.stringify({ chain, parameters, signature }) }),
 };
 
+export interface XamanPayload { uuid: string; link: string | null; qr: string | null; ws: string | null }
+export interface XamanStatus {
+  resolved: boolean; signed: boolean; expired: boolean; cancelled: boolean;
+  txid: string | null; account: string | null; result: string | null;
+}
 export interface SellPlace { name: string; mode: "direct" | "link" | "soon"; note?: string | null; url?: string }
 export interface SellNetwork {
   note?: string; places?: SellPlace[];

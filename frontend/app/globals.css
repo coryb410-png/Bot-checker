@@ -340,3 +340,6 @@ td.r, th.r { text-align: right; font-family: var(--mono); font-variant-numeric: 
 .li-cancel.done { color: var(--gain); border-color: var(--gain); cursor: default; }
 .li-cancel-box .warn { color: var(--warn); }
 .li-cancel-box .sell-status { color: var(--accent); }
+.xaman { display: grid; gap: 10px; justify-items: center; text-align: center; }
+.xaman img { border-radius: 10px; background: #fff; padding: 6px; }
+.xaman .muted { color: var(--muted); } .xaman .small { font-size: 13px; }

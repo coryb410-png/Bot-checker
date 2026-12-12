@@ -44,7 +44,8 @@ TOKEN_ID = re.compile(r"^\d{1,78}$")
 
 def _keys() -> dict[str, bool]:
     return {"opensea": bool(env("OPENSEA_API_KEY", "")), "magiceden": bool(env("MAGICEDEN_API_KEY", "")),
-            "tensor": bool(env("TENSOR_API_KEY", ""))}
+            "tensor": bool(env("TENSOR_API_KEY", "")),
+            "xaman": bool(env("XAMAN_API_KEY", "") and env("XAMAN_API_SECRET", ""))}
 
 
 def options() -> dict:
@@ -73,8 +74,9 @@ def options() -> dict:
     }
     out["bitcoin"] = {"places": [{"name": "Magic Eden Ordinals", "mode": "soon",
                                   "note": "Turns on when the Magic Eden key is added"}]}
-    out["xrp"] = {"places": [{"name": "XRP Ledger (every XRP marketplace)", "mode": "soon",
-                              "note": "XRP wallet support is coming next"}]}
+    out["xrp"] = {"places": [{"name": "XRP Ledger, signed in Xaman", "mode": "direct" if k["xaman"] else "soon",
+                              "note": "Shows on every XRP marketplace (xrp.cafe, Sologenic…)" if k["xaman"]
+                              else "Turns on when the Xaman keys are added"}]}
     return {"keys": k, "networks": out}
 
 
@@ -159,7 +161,108 @@ async def submit(body: Submit) -> dict:
             "order_hash": order.get("order_hash") or (res.get("order") or {}).get("order_hash")}
 
 
+# --- XRP Ledger through Xaman ---------------------------------------------
+# ChainScope asks Xaman to show a sign request; the person approves it in the
+# Xaman app (scan the QR code, or tap through on a phone) and Xaman submits it
+# to the XRP Ledger. A sell offer on the ledger shows on every XRP marketplace.
+RIPPLE_EPOCH = 946684800
+HEX64 = re.compile(r"^[0-9A-Fa-f]{64}$")
+XRP_ADDR = re.compile(r"^r[1-9A-HJ-NP-Za-km-z]{24,34}$")
+
+
+def _xaman() -> Http:
+    key, secret = env("XAMAN_API_KEY", ""), env("XAMAN_API_SECRET", "")
+    if not (key and secret):
+        raise HTTPException(503, "XRP listing isn't turned on yet (the Xaman keys are missing).")
+    return Http(env("XAMAN_API_URL", "https://xumm.app/api/v1/platform"), rate_per_sec=3,
+                headers={"X-API-Key": key, "X-API-Secret": secret, "accept": "application/json"})
+
+
+async def _payload(txjson: dict, instruction: str) -> dict:
+    http = _xaman()
+    try:
+        res = await http.post("/payload", json={"txjson": txjson, "options": {"submit": True, "expire": 10},
+                                                "custom_meta": {"instruction": instruction[:280]}})
+    except ProviderError as e:
+        raise HTTPException(502, f"Xaman didn't accept the request: {str(e).split(': ', 1)[-1][:200]}")
+    finally:
+        await http.aclose()
+    refs, nxt = res.get("refs") or {}, res.get("next") or {}
+    return {"uuid": res.get("uuid"), "link": nxt.get("always"), "qr": refs.get("qr_png"),
+            "ws": refs.get("websocket_status")}
+
+
+class XrpList(BaseModel):
+    nft_id: str
+    price_xrp: str
+    days: int = 30
+    account: str | None = None
+
+
+class XrpCancel(BaseModel):
+    offer: str
+    account: str | None = None
+
+
+async def xaman_list(body: XrpList) -> dict:
+    import time
+    if not HEX64.match(body.nft_id):
+        raise HTTPException(400, "That isn't an XRP Ledger NFT ID.")
+    try:
+        price = Decimal(body.price_xrp)
+    except Exception:
+        raise HTTPException(400, "Enter a price like 25 or 12.5")
+    if price <= 0 or price > Decimal("100000000000") or price.as_tuple().exponent < -6:
+        raise HTTPException(400, "Enter a price above zero with at most 6 decimal places.")
+    days = max(1, min(int(body.days), 365))
+    tx = {"TransactionType": "NFTokenCreateOffer", "NFTokenID": body.nft_id.upper(),
+          "Amount": str(int(price * 10 ** 6)), "Flags": 1,           # tfSellNFToken
+          "Expiration": int(time.time()) - RIPPLE_EPOCH + days * 86400}
+    if body.account and XRP_ADDR.match(body.account):
+        tx["Account"] = body.account
+    return await _payload(tx, f"List this NFT for {price.normalize():f} XRP (ChainScope)")
+
+
+async def xaman_cancel(body: XrpCancel) -> dict:
+    if not HEX64.match(body.offer):
+        raise HTTPException(400, "That isn't an XRP Ledger offer ID.")
+    tx = {"TransactionType": "NFTokenCancelOffer", "NFTokenOffers": [body.offer.upper()]}
+    if body.account and XRP_ADDR.match(body.account):
+        tx["Account"] = body.account
+    return await _payload(tx, "Cancel this NFT listing (ChainScope)")
+
+
+async def xaman_status(uuid: str) -> dict:
+    if not re.match(r"^[0-9a-f-]{36}$", uuid):
+        raise HTTPException(400, "Unknown sign request.")
+    http = _xaman()
+    try:
+        res = await http.get(f"/payload/{uuid}")
+    except ProviderError as e:
+        raise HTTPException(502, f"Couldn't reach Xaman: {str(e)[:160]}")
+    finally:
+        await http.aclose()
+    meta, resp = res.get("meta") or {}, res.get("response") or {}
+    return {"resolved": bool(meta.get("resolved")), "signed": bool(meta.get("signed")),
+            "expired": bool(meta.get("expired")), "cancelled": bool(meta.get("cancelled")),
+            "txid": resp.get("txid"), "account": resp.get("account"), "result": resp.get("dispatched_result")}
+
+
 def register(app: FastAPI, limit) -> None:
+    @app.post("/api/sell/xaman/list")
+    async def sell_xaman_list(req: Request, body: XrpList):
+        limit(req, "resolve")
+        return await xaman_list(body)
+
+    @app.post("/api/sell/xaman/cancel")
+    async def sell_xaman_cancel(req: Request, body: XrpCancel):
+        limit(req, "resolve")
+        return await xaman_cancel(body)
+
+    @app.get("/api/sell/xaman/{uuid}")
+    async def sell_xaman_status(uuid: str):
+        return await xaman_status(uuid)
+
     @app.get("/api/sell/options")
     async def sell_options():
         return options()
