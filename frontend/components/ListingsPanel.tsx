@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { CHAIN_LABEL, type Chain } from "@/lib/address";
-import { money, type Listing, type Listings } from "@/lib/api";
+import { money, type Holding, type Listing, type Listings } from "@/lib/api";
+import ListForSale from "./ListForSale";
 import * as evm from "@/lib/evm";
 import NftThumb from "./NftThumb";
 
@@ -81,8 +82,55 @@ function CancelListing({ l, onDone }: { l: Listing; onDone: (key: string) => voi
   );
 }
 
-export default function ListingsPanel({ data, loading, error, onRefresh, scanning = false }:
-  { data: Listings | null; loading: boolean; error: string | null; onRefresh: () => void; scanning?: boolean }) {
+// NFTs in the wallet that aren't listed anywhere yet, each with "List for sale"
+function ReadyToList({ holdings, listed, onListed }: { holdings: Holding[]; listed: Listings | null; onListed: () => void }) {
+  const [selling, setSelling] = useState<Holding | null>(null);
+  const [all, setAll] = useState(false);
+  const [chain, setChain] = useState("all");
+  const taken = new Set((listed?.listings ?? []).map((l) => l.key.toLowerCase()));
+  const unlisted = holdings
+    .filter((h) => h.nft && !h.spam && !h.compressed && Number(h.quantity) > 0 && !taken.has(h.key.toLowerCase()))
+    .sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0) || (a.name ?? "").localeCompare(b.name ?? "", undefined, { numeric: true }));
+  if (!unlisted.length) return null;
+  const chains = [...new Set(unlisted.map((h) => h.chain))];
+  const pick = chain === "all" ? unlisted : unlisted.filter((h) => h.chain === chain);
+  const shown = all ? pick : pick.slice(0, 12);
+  return (
+    <div style={{ display: "grid", gap: 10, paddingTop: 14, borderTop: "1px solid var(--line)" }}>
+      <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
+        <div style={{ display: "grid", gap: 2 }}>
+          <h2 style={{ margin: 0 }}>Not listed yet</h2>
+          <span style={{ color: "var(--muted)", fontSize: 13 }}>{unlisted.length} NFT{unlisted.length === 1 ? "" : "s"} you could list. Most valuable first.</span>
+        </div>
+        {chains.length > 1 && (
+          <select value={chain} onChange={(e) => { setChain(e.target.value); setAll(false); }} aria-label="Network" style={{ padding: "6px 10px", fontSize: 13 }}>
+            <option value="all">All networks</option>
+            {chains.map((c) => <option key={c} value={c}>{CHAIN_LABEL[c as Chain] ?? c}</option>)}
+          </select>
+        )}
+      </div>
+      <div className="gal-grid">
+        {shown.map((h) => (
+          <div key={h.key} className="gal-tile">
+            <NftThumb src={h.image} name={h.name ?? h.asset} spam={h.spam} size="fill" />
+            <span className="nm" title={h.name ?? h.asset}>{h.name ?? h.asset}</span>
+            <span className="sub">{h.value ? `Floor ${money(h.value)}` : "No floor price"}</span>
+            <button type="button" className="sell" onClick={() => setSelling(h)}>List for sale</button>
+          </div>
+        ))}
+      </div>
+      {pick.length > 12 && (
+        <button type="button" className="btn" style={{ justifySelf: "start", padding: "6px 12px", fontSize: 13 }} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${pick.length}`}
+        </button>
+      )}
+      {selling && <ListForSale nft={selling} onClose={() => setSelling(null)} onListed={onListed} />}
+    </div>
+  );
+}
+
+export default function ListingsPanel({ data, loading, error, onRefresh, scanning = false, holdings = [] }:
+  { data: Listings | null; loading: boolean; error: string | null; onRefresh: () => void; scanning?: boolean; holdings?: Holding[] }) {
   const [gone, setGone] = useState<Set<string>>(new Set());
   const markets = data ? [...new Set(data.listings.map((l) => l.marketplace))] : [];
   const cancelled = (id: string) => {
@@ -112,7 +160,7 @@ export default function ListingsPanel({ data, loading, error, onRefresh, scannin
       )}
 
       {data && data.count === 0 && !loading && (
-        <p style={{ margin: 0, color: "var(--muted)" }}>Nothing listed right now on the marketplaces checked.</p>
+        <p style={{ margin: 0, color: "var(--muted)" }}>Nothing listed right now on the marketplaces checked. Pick an NFT below to list it.</p>
       )}
 
       {data && data.count > 0 && (
@@ -147,6 +195,8 @@ export default function ListingsPanel({ data, loading, error, onRefresh, scannin
           ))}
         </div>
       )}
+
+      <ReadyToList holdings={holdings} listed={data} onListed={onRefresh} />
 
       <p style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
         {markets.length > 0 && <>Found on {markets.join(", ")}. </>}

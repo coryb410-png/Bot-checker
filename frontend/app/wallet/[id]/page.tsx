@@ -258,7 +258,7 @@ export default function WalletPage({ params }: { params: { id: string } }) {
 
       {view === "listed" && !st.demo && (
         <ListingsPanel data={listed} loading={listedLoading} error={listedError} onRefresh={() => loadListed(true)}
-          scanning={st.status !== "ready"} />
+          scanning={st.status !== "ready"} holdings={holdings} />
       )}
 
       {sm && view === "portfolio" && (
