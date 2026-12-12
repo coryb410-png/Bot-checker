@@ -156,7 +156,20 @@ export const api = {
   pnl: (id: string, method: Method) => call(`/api/wallets/${id}/pnl?method=${method}`),
   setCost: (id: string, tx_hash: string, total_cost_usd: number) =>
     call(`/api/wallets/${id}/cost-basis`, { method: "PUT", body: JSON.stringify({ tx_hash, total_cost_usd }) }),
+  sellOptions: () => call<SellOptions>("/api/sell/options"),
+  sellPrepare: (chain: string, contract: string, token_id: string) =>
+    call<import("./evm").Prepared>(`/api/sell/opensea/prepare?${new URLSearchParams({ chain, contract, token_id })}`),
+  sellSubmit: (chain: string, parameters: unknown, signature: string) =>
+    call<{ ok: boolean; order_hash: string | null }>("/api/sell/opensea/submit",
+      { method: "POST", body: JSON.stringify({ chain, parameters, signature }) }),
 };
+
+export interface SellPlace { name: string; mode: "direct" | "link" | "soon"; note?: string | null; url?: string }
+export interface SellNetwork {
+  note?: string; places?: SellPlace[];
+  routes?: { id: string; label: string; places: SellPlace[] }[];
+}
+export interface SellOptions { keys: Record<string, boolean>; networks: Record<string, SellNetwork> }
 
 export function explorerUrl(chain: string, hash: string): string {
   return chain === "bitcoin" ? `https://mempool.space/tx/${hash}`

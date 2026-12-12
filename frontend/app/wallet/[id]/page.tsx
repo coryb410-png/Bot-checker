@@ -279,7 +279,7 @@ export default function WalletPage({ params }: { params: { id: string } }) {
 
           <Highlights all={sm.highlights} byRange={sm.highlights_by_range} range={range} onRange={setRange} />
 
-          <NftGallery holdings={holdings} />
+          <NftGallery holdings={holdings} canSell={!st.demo} onListed={() => loadListed(true)} />
 
           {sm.warnings.length > 0 && (
             <details className="panel">

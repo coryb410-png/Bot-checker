@@ -82,6 +82,8 @@ names = NameResolver()
 from api import admin  # noqa: E402  (needs store and prices)
 from core import monitor  # noqa: E402
 admin_routes = admin.register(app, store, prices)
+from api import selling  # noqa: E402
+selling.register(app, lambda req, bucket: _limit(req, bucket))
 _jobs: set[asyncio.Task] = set()
 
 

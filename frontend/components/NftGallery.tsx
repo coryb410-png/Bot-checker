@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import NftThumb from "@/components/NftThumb";
+import ListForSale from "@/components/ListForSale";
 import { CHAIN_LABEL, Chain } from "@/lib/address";
 import { Holding, money } from "@/lib/api";
 
@@ -33,7 +34,8 @@ function groupNfts(nfts: Holding[]): Group[] {
   }).sort((a, b) => b.value - a.value || b.paid - a.paid || b.items.length - a.items.length || a.name.localeCompare(b.name));
 }
 
-export default function NftGallery({ holdings }: { holdings: Holding[] }) {
+export default function NftGallery({ holdings, canSell = false, onListed }: { holdings: Holding[]; canSell?: boolean; onListed?: () => void }) {
+  const [selling, setSelling] = useState<Holding | null>(null);
   const allNfts = useMemo(() => holdings.filter((h) => h.nft && Number(h.quantity) > 0), [holdings]);
   // One tab per network, most valuable first
   const tabs = useMemo(() => {
@@ -111,6 +113,9 @@ export default function NftGallery({ holdings }: { holdings: Holding[] }) {
                     {h.value ? money(h.value) : "—"}
                     {h.cost_basis && Number(h.cost_basis) > 0 && <> · paid {money(h.cost_basis)}</>}
                   </span>
+                  {canSell && !h.spam && !h.compressed && (
+                    <button type="button" className="sell" onClick={() => setSelling(h)}>List for sale</button>
+                  )}
                   {(h.compressed || h.untracked) && (
                     <span className="tags">
                       {h.compressed && <span className="chip plain">cNFT</span>}
@@ -129,6 +134,7 @@ export default function NftGallery({ holdings }: { holdings: Holding[] }) {
           </div>
         );
       })}
+      {selling && <ListForSale nft={selling} onClose={() => setSelling(null)} onListed={onListed} />}
     </section>
   );
 }
